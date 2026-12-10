@@ -143,19 +143,6 @@ ApplicationWindow {
         else if (appController.requestClose) appController.requestClose()
     }
 
-    onVisibilityChanged: function(newVisibility) {
-        if (!appController) return
-        if (Qt.platform.os === "windows") {
-            if (newVisibility === Window.Minimized && !appController.backgroundHosted
-                    && appController.minimizeWindow) {
-                appController.minimizeWindow()
-            } else if (newVisibility !== Window.Minimized && appController.windowMinimized
-                       && appController.restoreFromMinimized) {
-                appController.restoreFromMinimized()
-            }
-        }
-    }
-
     function openAddRoom() {
         addRoomDialog.open()
     }

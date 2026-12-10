@@ -1,2 +1,2 @@
-35fff1a13ebfc492355818c6796f0ab8bc9fce827cd9a38c2d16ad8d00c6bac4  DouyuMonitor-0.2.40-linux-x64.tar.gz
-aebdaa4121dcab896c749958a0d6f50f7785e238c60350cb580bea52216980cf  douyu-monitor_0.2.40_amd64.deb
+63f91eeb35602c039f0d951086849f64c4d2aae633eee1b9c87ca64de390c7e7  DouyuMonitor-0.2.41-linux-x64.tar.gz
+e64add222ed97db7bcbfbe0cc555d7becf970299e653c0b63e96fb5119b0d080  douyu-monitor_0.2.41_amd64.deb

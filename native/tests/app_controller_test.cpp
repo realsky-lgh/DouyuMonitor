@@ -566,8 +566,18 @@ void AppControllerTest::minimizesWithoutEnteringBackground()
     controller.minimizeWindow();
     QCOMPARE(controller.backgroundHosted(), false);
     QCOMPARE(controller.windowMinimized(), true);
+    QCOMPARE(controller.danmaku()->presentationSuspended(), true);
     controller.restoreFromMinimized();
     QCOMPARE(controller.windowMinimized(), false);
+    QCOMPARE(controller.danmaku()->presentationSuspended(), false);
+
+    // Repeated minimize/restore cycles remain in sync
+    controller.minimizeWindow();
+    QCOMPARE(controller.windowMinimized(), true);
+    QCOMPARE(controller.danmaku()->presentationSuspended(), true);
+    controller.restoreFromMinimized();
+    QCOMPARE(controller.windowMinimized(), false);
+    QCOMPARE(controller.danmaku()->presentationSuspended(), false);
 }
 
 void AppControllerTest::persistsCloseBehaviorPreference()

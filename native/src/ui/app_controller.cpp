@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
@@ -37,6 +38,12 @@
 #endif
 
 namespace {
+
+bool isWaylandPlatform()
+{
+    return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"),
+                                                      Qt::CaseInsensitive);
+}
 
 class StreamgetSearchTransport final : public SearchTransport {
 public:
@@ -743,8 +750,16 @@ QString AppController::fixedPlaybackMessage(const QString &errorCode) const
 
 void AppController::setMainWindow(QWindow *window)
 {
+    if (!mainWindow_.isNull()) {
+        disconnect(mainWindow_.data(), nullptr, this, nullptr);
+    }
     mainWindow_ = window;
     if (window == nullptr) return;
+
+    connect(window, &QWindow::visibilityChanged,
+            this, &AppController::onMainWindowVisibilityChanged);
+    connect(window, &QWindow::activeChanged,
+            this, &AppController::onMainWindowActiveChanged);
 
     // The QML engine may destroy the window before AppController during test
     // teardown or application shutdown. Clear both references at that boundary
@@ -1553,14 +1568,34 @@ void AppController::detachPlayer(const QString &roomId, MpvQuickItem *item)
 void AppController::minimizeWindow()
 {
     if (shuttingDown_ || backgroundHosted_) return;
-    if (windowMinimized_) return;
-    windowMinimized_ = true;
+    const bool alreadyMinimizedInWindow =
+        !mainWindow_.isNull() && mainWindow_->visibility() == QWindow::Minimized;
+    if (windowMinimized_ && (mainWindow_.isNull() || alreadyMinimizedInWindow)) {
+        return;
+    }
+
+    if (!mainWindow_.isNull()) {
+        const QWindow::Visibility currentVisibility = mainWindow_->visibility();
+        if (currentVisibility != QWindow::Minimized && currentVisibility != QWindow::Hidden) {
+            preMinimizeVisibility_ = currentVisibility;
+        }
+    }
+
+    sawDeactivateAfterMinimize_ = false;
     minimizeTimer_.start();
-    emit windowMinimizedChanged();
+    if (!windowMinimized_) {
+        windowMinimized_ = true;
+        emit windowMinimizedChanged();
+    }
     if (coordinator_ != nullptr) coordinator_->suspendRendering();
     if (danmaku_ != nullptr) danmaku_->setPresentationSuspended(true);
     if (!mainWindow_.isNull()) {
-        mainWindow_->showMinimized();
+        if (isWaylandPlatform() && mainWindow_->windowStates().testFlag(Qt::WindowMinimized)) {
+            mainWindow_->setWindowStates(mainWindow_->windowStates() & ~Qt::WindowMinimized);
+        }
+        if (mainWindow_->visibility() != QWindow::Minimized) {
+            mainWindow_->showMinimized();
+        }
     }
 }
 
@@ -1568,6 +1603,7 @@ void AppController::minimizeToBackground()
 {
     if (shuttingDown_) return;
     minimizeTimer_.invalidate();
+    sawDeactivateAfterMinimize_ = false;
     if (coordinator_ != nullptr) coordinator_->suspendRendering();
     if (danmaku_ != nullptr) danmaku_->setPresentationSuspended(true);
     if (!backgroundHosted_) {
@@ -1590,6 +1626,7 @@ void AppController::restoreFromBackground()
 {
     if (shuttingDown_) return;
     minimizeTimer_.invalidate();
+    sawDeactivateAfterMinimize_ = false;
     if (backgroundHosted_) {
         backgroundHosted_ = false;
         emit backgroundHostedChanged();
@@ -1609,18 +1646,67 @@ void AppController::restoreFromBackground()
 void AppController::restoreFromMinimized()
 {
     if (shuttingDown_ || !windowMinimized_) return;
-    if (!mainWindow_.isNull() && minimizeTimer_.isValid() && minimizeTimer_.elapsed() < 300) {
-        return;
-    }
     minimizeTimer_.invalidate();
+    sawDeactivateAfterMinimize_ = false;
     windowMinimized_ = false;
     emit windowMinimizedChanged();
     if (coordinator_ != nullptr) coordinator_->resumeRendering();
     if (danmaku_ != nullptr) danmaku_->setPresentationSuspended(false);
     if (mainWindow_.isNull()) return;
-    mainWindow_->showNormal();
-    mainWindow_->raise();
-    mainWindow_->requestActivate();
+
+    if (mainWindow_->visibility() == QWindow::Minimized) {
+        if (preMinimizeVisibility_ == QWindow::Maximized) {
+            mainWindow_->showMaximized();
+        } else if (preMinimizeVisibility_ == QWindow::FullScreen) {
+            mainWindow_->showFullScreen();
+        } else {
+            mainWindow_->showNormal();
+        }
+        mainWindow_->raise();
+        mainWindow_->requestActivate();
+    } else if (!mainWindow_->isActive() && !isWaylandPlatform()) {
+        mainWindow_->raise();
+        mainWindow_->requestActivate();
+    }
+}
+
+void AppController::onMainWindowVisibilityChanged(QWindow::Visibility visibility)
+{
+    if (shuttingDown_ || backgroundHosted_) return;
+
+    // On Wayland, xdg_toplevel has no persistent minimized state in configure events:
+    // showMinimized() emits Minimized and immediately bounces back to Windowed/Maximized
+    // while the compositor keeps the surface minimized. Restoration is tracked via
+    // activeChanged instead.
+    if (isWaylandPlatform()) return;
+
+    if (visibility == QWindow::Minimized) {
+        minimizeWindow();
+    } else if (visibility != QWindow::Hidden && windowMinimized_) {
+        restoreFromMinimized();
+    }
+}
+
+void AppController::onMainWindowActiveChanged()
+{
+    if (shuttingDown_ || backgroundHosted_ || mainWindow_.isNull()) return;
+    if (!windowMinimized_) return;
+
+    if (!mainWindow_->isActive()) {
+        sawDeactivateAfterMinimize_ = true;
+        return;
+    }
+
+    if (isWaylandPlatform()) {
+        if (sawDeactivateAfterMinimize_
+            || !minimizeTimer_.isValid()
+            || minimizeTimer_.elapsed() >= 300) {
+            restoreFromMinimized();
+        }
+    } else if (mainWindow_->visibility() != QWindow::Minimized
+               && mainWindow_->visibility() != QWindow::Hidden) {
+        restoreFromMinimized();
+    }
 }
 
 bool AppController::startSystemResize(int edge)

@@ -268,19 +268,42 @@ void QmlCloseRegressionTest::clicksMinimizeButtonOnWindowControls()
     QVERIFY(window != nullptr);
     QVERIFY(QTest::qWaitForWindowExposed(window));
 
-    QObject *minBtn = window->findChild<QObject *>(QStringLiteral("minimizeButton"));
+    auto *minBtn = window->findChild<QQuickItem *>(QStringLiteral("minimizeButton"));
     QVERIFY(minBtn != nullptr);
     QCOMPARE(controller.windowMinimized(), false);
 
-    QVERIFY(QMetaObject::invokeMethod(minBtn, "clicked"));
-    QCOMPARE(controller.windowMinimized(), true);
+    const bool isWayland = QGuiApplication::platformName().startsWith(
+        QStringLiteral("wayland"), Qt::CaseInsensitive);
+    const QPoint clickPos = minBtn->mapToScene(
+        QPointF(minBtn->width() / 2.0, minBtn->height() / 2.0)).toPoint();
+
+    // First minimize via real mouse click on minimizeButton
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, clickPos);
+    QTRY_COMPARE(controller.windowMinimized(), true);
+    if (isWayland) {
+        QTRY_VERIFY(!window->isActive());
+    } else if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
+        QTRY_COMPARE(window->visibility(), QWindow::Minimized);
+    }
 
     // Wait past debounce timer to ensure window does not spuriously un-minimize
     QTest::qWait(400);
     QCOMPARE(controller.windowMinimized(), true);
 
+    // Restore and verify repeated minimize works without getting stuck
     controller.restoreFromMinimized();
     QCOMPARE(controller.windowMinimized(), false);
+
+    // On Wayland/desktop, invoking minimize a second time (even if window state bounced)
+    // must still transition to minimized cleanly.
+    QVERIFY(QMetaObject::invokeMethod(minBtn, "clicked"));
+    QCOMPARE(controller.windowMinimized(), true);
+    QTest::qWait(400);
+    QCOMPARE(controller.windowMinimized(), true);
+
+    controller.restoreFromMinimized();
+    QCOMPARE(controller.windowMinimized(), false);
+    controller.requestQuit();
 }
 
 void QmlCloseRegressionTest::closeDialogHasNonOverlappingRememberRow()

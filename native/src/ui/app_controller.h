@@ -248,6 +248,8 @@ private:
     void onFavoriteRoomUpdated(const QString &roomId,
                                const RoomMetadata &metadata,
                                RoomLiveStatus liveStatus);
+    void onMainWindowVisibilityChanged(QWindow::Visibility visibility);
+    void onMainWindowActiveChanged();
     void onDanmakuWatchdogTick();
     void onLibraryRoomCheckFinished(const QString &roomId, bool success);
     void pumpLibraryQueue();
@@ -286,6 +288,8 @@ private:
     bool shuttingDown_ = false;
     bool backgroundHosted_ = false;
     bool windowMinimized_ = false;
+    bool sawDeactivateAfterMinimize_ = false;
+    QWindow::Visibility preMinimizeVisibility_ = QWindow::Windowed;
     QElapsedTimer minimizeTimer_;
     QString closeBehavior_ = QStringLiteral("ask");
     bool quitRequested_ = false;

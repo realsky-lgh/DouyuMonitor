@@ -18,7 +18,10 @@ Row {
         Accessible.name: accessibilityLabel
         ToolTip.visible: hovered
         ToolTip.text: Accessible.name
-        onClicked: if (root.controller) root.controller.minimizeWindow()
+        onClicked: {
+            if (root.controller) root.controller.minimizeWindow()
+            else if (root.Window.window) root.Window.window.showMinimized()
+        }
         contentItem: Image { objectName: "minimizeIcon"; anchors.centerIn: parent; width: 16; height: 16; source: Qt.resolvedUrl("../assets/icons/window-minimize.svg"); opacity: parent.hovered ? 1 : 0.82 }
         background: Rectangle {
             radius: Theme.radiusSmall
