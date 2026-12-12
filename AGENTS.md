@@ -6,12 +6,12 @@
 
 ## 1. 项目边界
 
-- 当前 `main` 只维护原生 Windows x64 桌面客户端。
+- 当前 `main` 维护原生 Windows x64 与 Linux x64 桌面客户端。
 - UI 使用 Qt Quick/QML，应用逻辑使用 C++20。
-- 视频播放使用 libmpv 和 OpenGL，发布运行时加载 `mpv.dll`。
-- 斗鱼资料和播放源解析由独立的 `streamget_service.exe` 子进程完成。
-- 弹幕使用 Qt WebSockets 原生客户端。
-- Windows 安装包使用 Inno Setup 6。
+- 视频播放使用 libmpv 和 OpenGL（Windows 发布运行时加载 `mpv.dll`，Linux 链接系统 `libmpv`）。
+- 斗鱼资料和播放源解析由独立的 StreamGet 子进程（Windows 为 `streamget_service.exe`，Linux 为 `streamget_service`）完成。
+- 弹幕连接与发送使用 Qt WebSockets 原生客户端，扫码认证与弹幕发送位于 `native/src/danmaku/`。
+- Windows 安装包使用 Inno Setup 6，Linux 发布包通过脚本生成 `.deb` 和 `.tar.gz`。
 - 不使用 Electron、Chromium、Node.js、Qt WebEngine 或网页播放器。
 - 旧 Electron/TypeScript 实现保存在 `legacy-framework` 分支；不要从该分支恢复代码到 `main`，除非用户明确要求。
 - 版本号以 `native/CMakeLists.txt` 中的 `project(DouyuMonitorNative VERSION ...)` 为准，不要只根据 README 或安装包文件名判断。
@@ -34,7 +34,7 @@
 分析和修改前按以下顺序确认事实：
 
 1. 当前分支的源码、配置、构建脚本和测试。
-2. `native/CMakeLists.txt`、`native/CMakePresets.json`、`native/vcpkg*.json` 和实际 PowerShell 脚本。
+2. `native/CMakeLists.txt`、`native/CMakePresets.json`、`native/vcpkg*.json`、`.github/workflows/release.yml` 以及实际 PowerShell / Bash 脚本。
 3. `README.md`、`native/README.md`、`docs/文件职责索引.md`。
 4. `docs/superpowers/specs/`、`docs/superpowers/plans/` 和日志。
 
@@ -151,6 +151,24 @@ StreamGet 服务准备和打包：
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-installer-script.ps1
 ```
 
+Linux x64 构建、测试、打包与本机安装（在仓库根目录或 `native` 目录执行）：
+
+```bash
+# 构建 StreamGet 服务与 Release 客户端
+bash native/scripts/build-linux.sh
+
+# 增量构建与测试（在 native 目录）
+cmake --preset linux-x64-release
+cmake --build --preset linux-x64-release --target douyu_monitor_native
+ctest --preset linux-x64-release
+
+# 打包 .deb 与 .tar.gz 到 out/packages/ 并更新 SHA256SUMS.txt
+bash native/scripts/build-linux-packages.sh
+
+# 安装到当前用户桌面环境（~/.local/opt/DouyuMonitor）
+bash native/scripts/install-desktop.sh
+```
+
 测试和验证规则：
 
 - 修改 C++ 领域逻辑时，至少构建相关目标并运行对应 CTest。
@@ -180,11 +198,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-installer
 
 以下内容是当前代码中需要特别检查的事实，不应在没有产品决策和测试的情况下自行“统一”：
 
-- 房间容量存在多处不同约束：`MultiRoomCoordinator::kMaxRooms` 为 10；普通添加和分组业务路径使用 9；`primary-two` 布局可能达到 10；`NativeWorkspaceStore::kMaxGroupRooms` 为 10；弹幕会话管理器有独立的 9 路上限。
-- README、UI 文案和实际代码对 9 路与 10 路的表述不完全一致。修改容量前先确认目标布局、弹幕开关、持久化规范和测试预期。
+- 房间容量由 `native/src/workspace/room_capacity.*` 统一约束：默认构建为 `Phase16`（最大布局/解码路数 16；启用 `DOUYU_ROOM_CAPACITY_PHASE24` 时为 24），弹幕会话默认 12 / 最大 16，多声道音频默认 4 / 最大 8。修改容量前先核对 `room_capacity.*`、布局、持久化规范和测试预期。
 - `native/app/qml/dialogs/GroupManagerDialog.qml` 存在于源码树，但当前没有出现在 `native/CMakeLists.txt` 的 QML 模块文件清单中。不要默认该对话框已在当前运行时注册；涉及分组 UI 时先验证加载路径。
 - `native/scripts/bootstrap-dependencies.ps1` 依赖 `native/dependencies.lock.json`。当前仓库该文件被忽略且未随源码提供；使用该脚本前先确认锁文件已恢复或改用现有的 `QT_ROOT`、`MPV_ROOT`。
-- 当前未发现正式的 CI/CD 配置文件。不要假设远端会自动构建、测试或生成安装包；本地验证是默认要求。
+- 仓库已配置 `.github/workflows/release.yml`：推送 `v*` / `V*` 标签或手动触发 `workflow_dispatch` 时，会在 `windows-2022` runner 上自动构建 `streamget_service.exe`、原生 Windows 客户端与 Inno Setup 安装包（`DouyuMonitor-Setup-V*.exe`），并自动创建 GitHub Release 上传资产。但该工作流目前不执行 CTest 全量测试，也不在 CI 中构建 Linux `.deb` / `.tar.gz`；本地构建与测试验证仍是默认要求。
 - 真实斗鱼环境的长时间多路播放、弹幕稳定性、CPU/GPU 和内存验收属于目标环境验证，不等同于本地单元测试或 QML 烟测。
 
 ## 7. 代理工作流

@@ -51,6 +51,18 @@ class ProtocolTests(unittest.TestCase):
                 "qualityRate": 8,
             },
         )
+        self.assertEqual(
+            parse_request(
+                '{"requestId":2,"op":"resolve","roomId":"63136","quality":"original","cookies":"acf_uid=1; acf_auth=abc"}'
+            ),
+            {
+                "requestId": 2,
+                "op": "resolve",
+                "roomId": "63136",
+                "quality": "original",
+                "cookies": "acf_uid=1; acf_auth=abc",
+            },
+        )
 
     def test_parses_search_cancel_and_shutdown_requests(self):
         self.assertEqual(
@@ -81,6 +93,9 @@ class ProtocolTests(unittest.TestCase):
             '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","qualityRate":256}',
             '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","qualityRate":true}',
             '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","qualityRate":"8"}',
+            '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","cookies":""}',
+            '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","cookies":123}',
+            '{"requestId":1,"op":"resolve","roomId":"1","quality":"auto","cookies":"a=1\\nb=2"}',
             '{"requestId":1,"op":"search","query":""}',
             '{"requestId":1,"op":"cancel","targetRequestId":0}',
             '[]',

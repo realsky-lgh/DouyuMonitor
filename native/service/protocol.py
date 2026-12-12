@@ -7,6 +7,7 @@ from typing import Any
 ROOM_ID_RE = re.compile(r"^[0-9]{1,20}$")
 QUALITY_VALUES = frozenset({"auto", "original", "super", "high", "standard"})
 MAX_QUALITY_RATE = 255
+MAX_COOKIE_HEADER_LENGTH = 4096
 OPERATIONS = frozenset({"ping", "resolve", "search", "status", "cancel", "shutdown"})
 
 
@@ -55,6 +56,12 @@ def _valid_quality_rate(value: Any) -> bool:
     )
 
 
+def _valid_cookies(value: Any) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_COOKIE_HEADER_LENGTH:
+        return False
+    return all(ord(ch) >= 0x20 and ord(ch) != 0x7F for ch in value)
+
+
 def parse_request(line: str) -> dict[str, Any]:
     try:
         value = json.loads(line)
@@ -76,10 +83,12 @@ def parse_request(line: str) -> dict[str, Any]:
         room_id = value.get("roomId")
         quality = value.get("quality")
         quality_rate = value.get("qualityRate")
+        cookies = value.get("cookies")
         if (
             not _valid_room_id(room_id)
             or not _valid_quality(quality)
             or (quality_rate is not None and not _valid_quality_rate(quality_rate))
+            or (cookies is not None and not _valid_cookies(cookies))
         ):
             raise ProtocolError(ErrorCode.INVALID_INPUT)
         result = {
@@ -90,6 +99,8 @@ def parse_request(line: str) -> dict[str, Any]:
         }
         if quality_rate is not None:
             result["qualityRate"] = quality_rate
+        if cookies is not None:
+            result["cookies"] = cookies
         return result
 
     if operation == "search" or operation == "status":

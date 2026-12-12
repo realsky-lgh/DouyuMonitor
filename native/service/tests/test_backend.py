@@ -406,6 +406,23 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(context.exception.code, ErrorCode.STREAMGET_UNAVAILABLE)
         self.assertEqual(str(context.exception), ErrorCode.STREAMGET_UNAVAILABLE.value)
 
+    def test_forwards_cookies_and_falls_back_to_anonymous_on_auth_failure(self):
+        seen_cookies = []
+
+        def factory(cookies=None):
+            seen_cookies.append(cookies)
+            if cookies:
+                return FakeStream(stream={"error": 1, "data": {}})
+            return FakeStream(stream=stream_payload(rate=0))
+
+        backend = DouyuBackend(stream_factory=factory)
+        is_live, variants, _options = asyncio.run(
+            backend.resolve("63136", "original", cookies="acf_uid=1; acf_auth=stale")
+        )
+        self.assertTrue(is_live)
+        self.assertEqual(seen_cookies, ["acf_uid=1; acf_auth=stale", None])
+        self.assertEqual(variants[0]["qualityRate"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

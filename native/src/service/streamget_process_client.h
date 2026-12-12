@@ -33,6 +33,7 @@ public:
 
     bool cancel(quint64 requestId);
     void shutdown(int timeoutMs = 1000);
+    void setSessionCookies(const QString &cookieHeader);
 
     bool isRunning() const noexcept;
     int activeRequestCount() const noexcept;
@@ -73,6 +74,7 @@ private:
 
     QString program_;
     QStringList arguments_;
+    QString sessionCookies_;
     QProcess *process_ = nullptr;
     QByteArray outputBuffer_;
     QQueue<ServiceRequest> queuedRequests_;

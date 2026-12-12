@@ -76,7 +76,13 @@ quint64 StreamgetProcessClient::resolve(const QString &roomId,
     request.roomId = roomId;
     request.quality = quality;
     request.qualityRate = qualityRate;
+    request.cookieHeader = sessionCookies_;
     return enqueue(request, timeoutMs);
+}
+
+void StreamgetProcessClient::setSessionCookies(const QString &cookieHeader)
+{
+    sessionCookies_ = cookieHeader;
 }
 
 quint64 StreamgetProcessClient::search(const QString &query, int timeoutMs)

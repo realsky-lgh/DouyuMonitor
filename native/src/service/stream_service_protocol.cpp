@@ -113,6 +113,16 @@ bool isSafeHttpUrl(const QUrl &url)
         && !url.host().isEmpty() && url.userName().isEmpty() && url.password().isEmpty();
 }
 
+bool isSafeCookieHeader(const QString &value)
+{
+    if (value.isEmpty() || value.size() > 4096) return false;
+    for (const QChar ch : value) {
+        const ushort code = ch.unicode();
+        if (code < 0x20 || code == 0x7f) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 QByteArray encodeRequest(const ServiceRequest &request)
@@ -127,6 +137,9 @@ QByteArray encodeRequest(const ServiceRequest &request)
         object.insert(QStringLiteral("quality"), qualityToString(request.quality));
         if (request.qualityRate >= 0) {
             object.insert(QStringLiteral("qualityRate"), request.qualityRate);
+        }
+        if (isSafeCookieHeader(request.cookieHeader)) {
+            object.insert(QStringLiteral("cookies"), request.cookieHeader);
         }
         break;
     case ServiceOperation::Search:
@@ -166,15 +179,21 @@ std::optional<ServiceRequest> decodeRequest(const QByteArray &line)
         request.roomId = object.value(QStringLiteral("roomId")).toString();
         const auto quality = qualityFromString(object.value(QStringLiteral("quality")).toString());
         const QJsonValue qualityRate = object.value(QStringLiteral("qualityRate"));
+        const QJsonValue cookies = object.value(QStringLiteral("cookies"));
         if (!isValidRoomId(request.roomId) || !quality.has_value()
             || (!qualityRate.isUndefined()
                 && (!qualityRate.isDouble() || qualityRate.toInt() < 0
                     || qualityRate.toInt() > 255
-                    || qualityRate.toDouble() != qualityRate.toInt()))) {
+                    || qualityRate.toDouble() != qualityRate.toInt()))
+            || (!cookies.isUndefined()
+                && (!cookies.isString() || !isSafeCookieHeader(cookies.toString())))) {
             return std::nullopt;
         }
         request.quality = *quality;
         request.qualityRate = qualityRate.isUndefined() ? -1 : qualityRate.toInt();
+        if (cookies.isString()) {
+            request.cookieHeader = cookies.toString();
+        }
     } else if (*operation == ServiceOperation::Search
                || *operation == ServiceOperation::Status) {
         request.query = object.value(QStringLiteral("query")).toString().trimmed();

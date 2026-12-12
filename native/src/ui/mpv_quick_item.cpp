@@ -23,8 +23,17 @@ namespace {
 
 constexpr quint64 kStopMediaRequest = 2;
 constexpr quint64 kPauseObservation = 1;
+constexpr quint64 kContainerFpsObservation = 101;
+constexpr quint64 kEstimatedFpsObservation = 102;
+constexpr quint64 kVideoWidthObservation = 103;
+constexpr quint64 kVideoHeightObservation = 104;
 constexpr int kRemoteProgressCheckIntervalMs = 2'000;
 constexpr qint64 kRemoteProgressStallMs = 30'000;
+
+bool isValidObservedFps(double value) noexcept
+{
+    return std::isfinite(value) && value >= 1.0 && value <= 240.0;
+}
 
 #ifdef DOUYU_TESTING
 std::atomic_uint64_t g_teardownSequence = 0;
@@ -192,6 +201,7 @@ public:
     {
         // Layout transitions can briefly report a zero-sized tile. Keep the
         // framebuffer valid so the next non-zero geometry can render again.
+        hasRenderedFrame_ = false;
         const QSize safeSize(qMax(1, size.width()), qMax(1, size.height()));
         QOpenGLFramebufferObjectFormat format;
         format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
@@ -208,6 +218,7 @@ public:
     {
         if (state_ == nullptr || state_->teardownRequested.load()) return;
         if (state_->renderingSuspended.load()) {
+            hasRenderedFrame_ = false;
             state_->releaseRenderContextOnRenderThread();
             return;
         }
@@ -215,7 +226,11 @@ public:
         mpv_render_context *context = state_->renderContext.load();
         if (context == nullptr || framebufferObject() == nullptr) return;
 
-        mpv_render_context_update(context);
+        const uint64_t updateFlags = mpv_render_context_update(context);
+        if (hasRenderedFrame_ && state_->firstFrameRendered.load()
+            && !(updateFlags & MPV_RENDER_UPDATE_FRAME)) {
+            return;
+        }
         mpv_render_frame_info frameInfo{};
         const mpv_render_param frameInfoParam{MPV_RENDER_PARAM_NEXT_FRAME_INFO, &frameInfo};
         mpv_render_context_get_info(context, frameInfoParam);
@@ -227,13 +242,18 @@ public:
             .internal_format = 0,
         };
         int flipY = 1;
+        int blockForTargetTime = 0;
         mpv_render_param params[] = {
             {MPV_RENDER_PARAM_OPENGL_FBO, &framebuffer},
             {MPV_RENDER_PARAM_FLIP_Y, &flipY},
+            {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &blockForTargetTime},
             {MPV_RENDER_PARAM_INVALID, nullptr},
         };
         const int result = mpv_render_context_render(context, params);
         QQuickOpenGLUtils::resetOpenGLState();
+        if (result >= 0) {
+            hasRenderedFrame_ = true;
+        }
         if (result >= 0 && state_->mediaLoaded.load() && state_->videoConfigured.load()) {
             if ((frameInfo.flags & MPV_RENDER_FRAME_INFO_PRESENT)
                 && !(frameInfo.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT))) {
@@ -280,6 +300,7 @@ private:
     }
 
     std::shared_ptr<MpvRenderState> state_;
+    bool hasRenderedFrame_ = false;
 };
 
 MpvQuickItem::MpvQuickItem(QQuickItem *parent)
@@ -303,8 +324,11 @@ MpvQuickItem::MpvQuickItem(QQuickItem *parent)
 
     // Copy-back decoding also works with the shared Qt Quick OpenGL renderer.
     // mpv falls back to software when the codec/device cannot use hardware.
+    // Setting video-timing-offset=0 pairs with MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME=0
+    // so multiple 60fps players share the Qt Quick render thread without blocking each other.
     mpvInitialized_ = mpv_set_option_string(mpv_, "vo", "libmpv") >= 0
         && mpv_set_option_string(mpv_, "hwdec", "auto-copy") >= 0
+        && mpv_set_option_string(mpv_, "video-timing-offset", "0") >= 0
         && mpv_set_option_string(mpv_, "network-timeout", "30") >= 0
         && mpv_initialize(mpv_) >= 0;
     if (!mpvInitialized_) {
@@ -320,6 +344,10 @@ MpvQuickItem::MpvQuickItem(QQuickItem *parent)
     mpv_set_wakeup_callback(mpv_, &MpvQuickItem::onMpvWakeup, renderState_.get());
     renderState_->wakeupCallbackRegistered.store(true);
     mpv_observe_property(mpv_, kPauseObservation, "pause", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv_, kContainerFpsObservation, "container-fps", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, kEstimatedFpsObservation, "estimated-vf-fps", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv_, kVideoWidthObservation, "video-params/w", MPV_FORMAT_INT64);
+    mpv_observe_property(mpv_, kVideoHeightObservation, "video-params/h", MPV_FORMAT_INT64);
     progressClock_.start();
     playbackProgressTimer_ = new QTimer(this);
     playbackProgressTimer_->setObjectName(QStringLiteral("playbackProgressTimer"));
@@ -409,6 +437,7 @@ bool MpvQuickItem::loadSource(const MediaSource &source)
     renderState_->videoConfigured.store(false);
     renderState_->firstFrameRendered.store(false);
     renderState_->playbackState.store(PlaybackState::Loading);
+    resetStreamStats();
     remotePlayback_ = source.kind() == MediaSource::Kind::RemoteStream;
     lastObservedTimePos_.reset();
     pendingProgressRequestId_ = 0;
@@ -573,6 +602,67 @@ QString MpvQuickItem::safeErrorLabel() const
     return safeErrorLabelForCode(errorCode_);
 }
 
+double MpvQuickItem::sourceFps() const noexcept
+{
+    if (isValidObservedFps(estimatedFps_)) return estimatedFps_;
+    if (isValidObservedFps(containerFps_)) return containerFps_;
+    return 0.0;
+}
+
+double MpvQuickItem::renderedFps() const noexcept
+{
+    return renderedFps_;
+}
+
+int MpvQuickItem::videoWidth() const noexcept
+{
+    return videoWidth_;
+}
+
+int MpvQuickItem::videoHeight() const noexcept
+{
+    return videoHeight_;
+}
+
+QString MpvQuickItem::streamStatsLabel() const
+{
+    if (renderState_ == nullptr || !renderState_->videoConfigured.load()) return {};
+    const double src = sourceFps();
+    const double out = renderedFps_;
+    const double primaryFps = src >= 1.0 ? src : out;
+    QStringList parts;
+    if (videoHeight_ > 0) {
+        parts.append(QStringLiteral("%1p").arg(videoHeight_));
+    }
+    if (primaryFps >= 1.0) {
+        if (src >= 1.0 && out >= 1.0 && (out + 8.0 < src)) {
+            parts.append(QStringLiteral("%1/%2fps").arg(qRound(out)).arg(qRound(src)));
+        } else {
+            parts.append(QStringLiteral("%1fps").arg(qRound(primaryFps)));
+        }
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+QString MpvQuickItem::detailedStreamStatsLabel() const
+{
+    if (renderState_ == nullptr || !renderState_->videoConfigured.load()) return {};
+    QStringList parts;
+    if (videoWidth_ > 0 && videoHeight_ > 0) {
+        parts.append(QStringLiteral("%1×%2").arg(videoWidth_).arg(videoHeight_));
+    }
+    const double src = sourceFps();
+    const double out = renderedFps_;
+    if (src >= 1.0 && out >= 1.0) {
+        parts.append(QStringLiteral("源 %1fps / 渲染 %2fps").arg(qRound(src)).arg(qRound(out)));
+    } else if (src >= 1.0) {
+        parts.append(QStringLiteral("源 %1fps").arg(qRound(src)));
+    } else if (out >= 1.0) {
+        parts.append(QStringLiteral("渲染 %1fps").arg(qRound(out)));
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
 void MpvQuickItem::scheduleCoreTeardown()
 {
     const std::shared_ptr<MpvRenderState> state = renderState_;
@@ -642,6 +732,13 @@ int MpvQuickItem::pendingEventDrainCountForTest() const noexcept
 {
     return renderState_ != nullptr && renderState_->eventDrainQueued.load() ? 1 : 0;
 }
+
+void MpvQuickItem::advanceVideoFramesForTest(quint64 count) noexcept
+{
+    if (renderState_ != nullptr) {
+        renderState_->videoFrameSequence.fetch_add(count);
+    }
+}
 #endif
 
 void MpvQuickItem::onMpvWakeup(void *ctx)
@@ -702,6 +799,38 @@ void MpvQuickItem::handleMpvEvent(const mpv_event *event)
             && property->format == MPV_FORMAT_FLAG && property->data != nullptr) {
             userPaused_ = *static_cast<const int *>(property->data) != 0;
             resetProgressDeadline(progressClock_.elapsed());
+        } else if (event->reply_userdata == kContainerFpsObservation && property != nullptr) {
+            const double next = (property->format == MPV_FORMAT_DOUBLE && property->data != nullptr)
+                ? *static_cast<const double *>(property->data) : 0.0;
+            const double normalized = isValidObservedFps(next) ? next : 0.0;
+            if (std::abs(containerFps_ - normalized) >= 0.5) {
+                containerFps_ = normalized;
+                emit streamStatsChanged();
+            }
+        } else if (event->reply_userdata == kEstimatedFpsObservation && property != nullptr) {
+            const double next = (property->format == MPV_FORMAT_DOUBLE && property->data != nullptr)
+                ? *static_cast<const double *>(property->data) : 0.0;
+            const double normalized = isValidObservedFps(next) ? next : 0.0;
+            if (std::abs(estimatedFps_ - normalized) >= 0.5) {
+                estimatedFps_ = normalized;
+                emit streamStatsChanged();
+            }
+        } else if (event->reply_userdata == kVideoWidthObservation && property != nullptr) {
+            const int next = (property->format == MPV_FORMAT_INT64 && property->data != nullptr)
+                ? static_cast<int>(*static_cast<const qint64 *>(property->data)) : 0;
+            const int normalized = next > 0 ? next : 0;
+            if (videoWidth_ != normalized) {
+                videoWidth_ = normalized;
+                emit streamStatsChanged();
+            }
+        } else if (event->reply_userdata == kVideoHeightObservation && property != nullptr) {
+            const int next = (property->format == MPV_FORMAT_INT64 && property->data != nullptr)
+                ? static_cast<int>(*static_cast<const qint64 *>(property->data)) : 0;
+            const int normalized = next > 0 ? next : 0;
+            if (videoHeight_ != normalized) {
+                videoHeight_ = normalized;
+                emit streamStatsChanged();
+            }
         }
         break;
     }
@@ -765,6 +894,7 @@ void MpvQuickItem::handleMpvEvent(const mpv_event *event)
             break;
         }
         renderState_->videoConfigured.store(true);
+        emit streamStatsChanged();
         update();
         break;
     case MPV_EVENT_END_FILE: {
@@ -814,7 +944,49 @@ void MpvQuickItem::resetProgressDeadline(qint64 nowMs)
     lastProgressAtMs_ = nowMs;
     lastVideoFrameAtMs_ = nowMs;
     lastVideoFrameSequence_ = renderState_->videoFrameSequence.load();
+    lastFpsSampleAtMs_ = nowMs;
+    lastFpsSampleFrameSequence_ = lastVideoFrameSequence_;
     pendingProgressRequestId_ = 0;
+}
+
+void MpvQuickItem::resetStreamStats()
+{
+    const bool hadStats = containerFps_ > 0.0 || estimatedFps_ > 0.0 || renderedFps_ > 0.0
+        || videoWidth_ > 0 || videoHeight_ > 0;
+    containerFps_ = 0.0;
+    estimatedFps_ = 0.0;
+    renderedFps_ = 0.0;
+    videoWidth_ = 0;
+    videoHeight_ = 0;
+    if (progressClock_.isValid()) {
+        lastFpsSampleAtMs_ = progressClock_.elapsed();
+    }
+    if (renderState_ != nullptr) {
+        lastFpsSampleFrameSequence_ = renderState_->videoFrameSequence.load();
+    }
+    if (hadStats) emit streamStatsChanged();
+}
+
+void MpvQuickItem::updateRenderedFps(qint64 nowMs)
+{
+    if (renderState_ == nullptr) return;
+    const quint64 sequence = renderState_->videoFrameSequence.load();
+    const qint64 elapsedMs = nowMs - lastFpsSampleAtMs_;
+    if (elapsedMs < 1000) return;
+
+    const quint64 deltaFrames = sequence >= lastFpsSampleFrameSequence_
+        ? (sequence - lastFpsSampleFrameSequence_) : 0;
+    lastFpsSampleAtMs_ = nowMs;
+    lastFpsSampleFrameSequence_ = sequence;
+
+    const double nextFps = deltaFrames > 0
+        ? (static_cast<double>(deltaFrames) * 1000.0 / static_cast<double>(elapsedMs))
+        : 0.0;
+    const double clamped = isValidObservedFps(nextFps) ? nextFps : 0.0;
+    if (std::abs(renderedFps_ - clamped) >= 0.5) {
+        renderedFps_ = clamped;
+        emit streamStatsChanged();
+    }
 }
 
 void MpvQuickItem::checkRemoteProgress(qint64 nowMs)
@@ -825,6 +997,7 @@ void MpvQuickItem::checkRemoteProgress(qint64 nowMs)
         resetProgressDeadline(nowMs);
         return;
     }
+    updateRenderedFps(nowMs);
     const auto sequence = renderState_->videoFrameSequence.load();
     if (sequence != lastVideoFrameSequence_) {
         lastVideoFrameSequence_ = sequence;
@@ -873,5 +1046,6 @@ void MpvQuickItem::resetMediaState(PlaybackState state)
     renderState_->firstFrameRendered.store(false);
     renderState_->playbackState.store(state);
     errorCode_.clear();
+    resetStreamStats();
     update();
 }

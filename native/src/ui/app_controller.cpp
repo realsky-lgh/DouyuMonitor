@@ -334,6 +334,7 @@ AppController::AppController(QString serviceProgram,
         emit qrLoginStateChanged();
     });
     connect(authService_.get(), &DouyuAuthService::loginStateChanged, this, [this](bool loggedIn) {
+        syncServiceAuthCookies();
         if (loggedIn) {
             synchronizeDanmaku();
             if (danmaku_) {
@@ -343,6 +344,7 @@ AppController::AppController(QString serviceProgram,
         emit authChanged();
     });
     connect(authService_.get(), &DouyuAuthService::sessionExpired, this, [this](const QString &reason) {
+        syncServiceAuthCookies();
         if (workspace_) {
             workspace_->setLastMessage(reason.isEmpty() ? QStringLiteral("斗鱼登录凭证已过期，请重新登录") : reason, QStringLiteral("warning"), 5000);
         }
@@ -366,6 +368,7 @@ AppController::AppController(QString serviceProgram,
     danmakuWatchdogTimer_->start();
 
     authService_->loadSession();
+    syncServiceAuthCookies();
 }
 
 AppController::~AppController()
@@ -475,6 +478,7 @@ void AppController::shutdown()
     if (favoriteMonitor_ != nullptr) favoriteMonitor_->stop();
     favoriteMonitor_.reset();
     if (service_ != nullptr) {
+        service_->setSessionCookies(QString());
         service_->shutdown(250);
         service_.reset();
     }
@@ -2261,6 +2265,30 @@ void AppController::synchronizeDanmaku()
         eligibility.push_back(std::move(state));
     }
     danmaku_->synchronize(eligibility);
+}
+
+void AppController::syncServiceAuthCookies()
+{
+    if (service_ == nullptr) return;
+    if (!authService_ || !authService_->isLoggedIn()) {
+        service_->setSessionCookies(QString());
+        return;
+    }
+
+    const QMap<QString, QString> &cookies = authService_->session().cookies;
+    QStringList parts;
+    parts.reserve(cookies.size());
+    for (auto it = cookies.cbegin(); it != cookies.cend(); ++it) {
+        const QString key = it.key().trimmed();
+        const QString value = it.value().trimmed();
+        if (key.isEmpty() || value.isEmpty() || key == QLatin1String("auth_code")) continue;
+        if (key.contains(QLatin1Char('\r')) || key.contains(QLatin1Char('\n'))
+            || value.contains(QLatin1Char('\r')) || value.contains(QLatin1Char('\n'))) {
+            continue;
+        }
+        parts.append(key + QLatin1Char('=') + value);
+    }
+    service_->setSessionCookies(parts.join(QStringLiteral("; ")));
 }
 
 void AppController::touchHistory(const QString &roomId)

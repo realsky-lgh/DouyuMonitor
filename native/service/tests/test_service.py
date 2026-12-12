@@ -165,6 +165,22 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private diagnostic", json.dumps(output))
         self.assertFalse(shutdown_requested)
 
+    async def test_resolve_forwards_optional_cookies_without_leaking_in_response(self):
+        seen = []
+
+        class CookieBackend(FakeBackend):
+            async def resolve(self, room_id, quality, quality_rate=None, cookies=None):
+                seen.append(cookies)
+                return await super().resolve(room_id, quality, quality_rate)
+
+        output, _ = await collect(
+            ['{"requestId":9,"op":"resolve","roomId":"63136","quality":"original","cookies":"acf_uid=9; acf_auth=cookie_token_xyz"}\n'],
+            CookieBackend(),
+        )
+        self.assertEqual(seen, ["acf_uid=9; acf_auth=cookie_token_xyz"])
+        self.assertTrue(output[0]["ok"])
+        self.assertNotIn("cookie_token_xyz", json.dumps(output))
+
 
 class ShutdownExitTests(unittest.TestCase):
     def test_shutdown_does_not_wait_for_blocked_worker_threads(self):

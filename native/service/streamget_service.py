@@ -79,11 +79,20 @@ async def run_service(
         try:
             async with semaphore:
                 if request["op"] == "resolve":
-                    is_live, variants, options = await backend.resolve(
-                        request["roomId"],
-                        request["quality"],
-                        request.get("qualityRate"),
-                    )
+                    cookies = request.get("cookies")
+                    if cookies is not None:
+                        is_live, variants, options = await backend.resolve(
+                            request["roomId"],
+                            request["quality"],
+                            request.get("qualityRate"),
+                            cookies=cookies,
+                        )
+                    else:
+                        is_live, variants, options = await backend.resolve(
+                            request["roomId"],
+                            request["quality"],
+                            request.get("qualityRate"),
+                        )
                     await emit(success_resolve(
                         request_id,
                         request["roomId"],

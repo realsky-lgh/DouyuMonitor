@@ -337,25 +337,29 @@ class DouyuBackend:
             raise BackendError(ErrorCode.INVALID_RESPONSE)
         return bool(self._fetch_room(room_id)["online"])
 
-    async def resolve(
+    def _create_stream(self, cookies: str | None = None) -> Any:
+        if self._stream_factory is None:
+            from streamget import DouyuLiveStream
+
+            return DouyuLiveStream(cookies=cookies) if cookies else DouyuLiveStream()
+
+        try:
+            params = inspect.signature(self._stream_factory).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if params:
+            return self._stream_factory(cookies)
+        return self._stream_factory()
+
+    async def _resolve_once(
         self,
         room_id: str,
         quality: str,
-        quality_rate: int | None = None,
+        quality_rate: int | None,
+        cookies: str | None,
     ) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]]]:
-        if not ROOM_ID_RE.fullmatch(room_id) or quality not in QUALITY_VALUES:
-            raise BackendError(ErrorCode.INVALID_RESPONSE)
-        if quality_rate is not None and not 0 <= quality_rate <= 255:
-            raise BackendError(ErrorCode.INVALID_RESPONSE)
-
         try:
-            if self._stream_factory is None:
-                from streamget import DouyuLiveStream
-
-                stream = DouyuLiveStream()
-            else:
-                stream = self._stream_factory()
-
+            stream = self._create_stream(cookies=cookies)
             room_result = stream.fetch_web_stream_data(f"https://www.douyu.com/{room_id}")
             room_data = await room_result if inspect.isawaitable(room_result) else room_result
         except BackendError:
@@ -415,3 +419,25 @@ class DouyuBackend:
             "container": "flv",
             "playbackUrl": playback_url,
         }], options
+
+    async def resolve(
+        self,
+        room_id: str,
+        quality: str,
+        quality_rate: int | None = None,
+        cookies: str | None = None,
+    ) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]]]:
+        if not ROOM_ID_RE.fullmatch(room_id) or quality not in QUALITY_VALUES:
+            raise BackendError(ErrorCode.INVALID_RESPONSE)
+        if quality_rate is not None and not 0 <= quality_rate <= 255:
+            raise BackendError(ErrorCode.INVALID_RESPONSE)
+
+        if cookies:
+            try:
+                return await self._resolve_once(room_id, quality, quality_rate, cookies)
+            except BackendError as error:
+                if error.code == ErrorCode.UNSAFE_STREAM_URL:
+                    raise
+                return await self._resolve_once(room_id, quality, quality_rate, None)
+
+        return await self._resolve_once(room_id, quality, quality_rate, None)

@@ -256,6 +256,7 @@ private:
     void flushLibraryNotifications();
     void refreshPresentation();
     void synchronizeDanmaku();
+    void syncServiceAuthCookies();
     void touchHistory(const QString &roomId);
     NativeRoomRecord *libraryRecord(const QString &roomId);
     const NativeRoomRecord *libraryRecord(const QString &roomId) const;

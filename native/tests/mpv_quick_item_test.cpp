@@ -68,6 +68,7 @@ private slots:
     void handsRemoteEofToFreshSourceBeforeFailure();
     void avoidsFailureAfterSynchronousEofReplacement();
     void doesNotFailAfterReleaseFromEofObserver();
+    void configuresNonBlockingTimingAndTracksSixtyFpsStats();
 };
 
 void MpvQuickItemTest::handsRemoteEofToFreshSourceBeforeFailure()
@@ -564,6 +565,73 @@ void MpvQuickItemTest::usesWakeupDrivenEventDraining()
     QVERIFY(item.usesWakeupCallbackForTest());
     QVERIFY(!item.usesTimerPollingForTest());
     QTRY_COMPARE_WITH_TIMEOUT(item.pendingEventDrainCountForTest(), 0, 1000);
+}
+
+void MpvQuickItemTest::configuresNonBlockingTimingAndTracksSixtyFpsStats()
+{
+    MpvQuickItem item;
+    QVERIFY(item.isMpvInitialized());
+
+    double timingOffset = -1.0;
+    QCOMPARE(mpv_get_property(item.mpv_, "video-timing-offset", MPV_FORMAT_DOUBLE, &timingOffset), 0);
+    QCOMPARE(timingOffset, 0.0);
+
+    QCOMPARE(item.sourceFps(), 0.0);
+    QCOMPARE(item.renderedFps(), 0.0);
+    QCOMPARE(item.streamStatsLabel(), QString());
+
+    QSignalSpy statsSpy(&item, &MpvQuickItem::streamStatsChanged);
+    StreamVariant variant{"auto", "auto", StreamQuality::Auto, "flv",
+                          QUrl("https://unit-test.douyucdn.cn/live.flv")};
+    const auto source = MediaSource::fromRemoteVariant("123", variant);
+    QVERIFY(source);
+    QVERIFY(item.loadSource(*source));
+    item.activePlaylistEntryId_ = 7;
+    mpv_event reconfig{};
+    reconfig.event_id = MPV_EVENT_VIDEO_RECONFIG;
+    item.handleMpvEvent(&reconfig);
+
+    qint64 width = 1920;
+    qint64 height = 1080;
+    double estimatedFps = 60.0;
+    mpv_event_property widthProp{"video-params/w", MPV_FORMAT_INT64, &width};
+    mpv_event_property heightProp{"video-params/h", MPV_FORMAT_INT64, &height};
+    mpv_event_property fpsProp{"estimated-vf-fps", MPV_FORMAT_DOUBLE, &estimatedFps};
+
+    mpv_event propEvent{};
+    propEvent.event_id = MPV_EVENT_PROPERTY_CHANGE;
+    propEvent.reply_userdata = 103;
+    propEvent.data = &widthProp;
+    item.handleMpvEvent(&propEvent);
+
+    propEvent.reply_userdata = 104;
+    propEvent.data = &heightProp;
+    item.handleMpvEvent(&propEvent);
+
+    propEvent.reply_userdata = 102;
+    propEvent.data = &fpsProp;
+    item.handleMpvEvent(&propEvent);
+
+    QCOMPARE(item.videoWidth(), 1920);
+    QCOMPARE(item.videoHeight(), 1080);
+    QCOMPARE(item.sourceFps(), 60.0);
+    QCOMPARE(item.streamStatsLabel(), QStringLiteral("1080p 60fps"));
+    QVERIFY(item.detailedStreamStatsLabel().contains(QStringLiteral("1920×1080")));
+    QVERIFY(item.detailedStreamStatsLabel().contains(QStringLiteral("60fps")));
+    QVERIFY(statsSpy.count() >= 3);
+
+    // Simulate frame drop measurement (40 rendered vs 60 source)
+    item.lastFpsSampleAtMs_ = 1000;
+    item.lastFpsSampleFrameSequence_ = 0;
+    item.advanceVideoFramesForTest(80);
+    item.updateRenderedFps(3000);
+    QCOMPARE(qRound(item.renderedFps()), 40);
+    QCOMPARE(item.streamStatsLabel(), QStringLiteral("1080p 40/60fps"));
+
+    item.resetStreamStats();
+    QCOMPARE(item.sourceFps(), 0.0);
+    QCOMPARE(item.renderedFps(), 0.0);
+    QCOMPARE(item.streamStatsLabel(), QString());
 }
 
 QTEST_MAIN(MpvQuickItemTest)

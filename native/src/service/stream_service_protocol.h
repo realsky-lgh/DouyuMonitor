@@ -57,6 +57,7 @@ struct ServiceRequest {
     QString query;
     StreamQuality quality = StreamQuality::Auto;
     int qualityRate = -1;
+    QString cookieHeader;
     quint64 targetRequestId = 0;
 };
 

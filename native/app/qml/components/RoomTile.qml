@@ -56,6 +56,11 @@ FocusScope {
     readonly property var qualityOptions: root.availableQualities && root.availableQualities.length > 0
                                          ? root.availableQualities
                                          : [{"id": "auto", "label": "自动", "quality": "auto"}]
+    readonly property string streamStatsLabel: playerLoader.item && playerLoader.item.streamStatsLabel
+                                               ? playerLoader.item.streamStatsLabel : ""
+    readonly property string detailedStreamStatsLabel: playerLoader.item && playerLoader.item.detailedStreamStatsLabel
+                                                       ? playerLoader.item.detailedStreamStatsLabel : ""
+    readonly property bool isHighFpsStream: !!(playerLoader.item && playerLoader.item.sourceFps >= 55)
 
     function qualityIndex(token, rate) {
         for (var i = 0; i < qualityOptions.length; ++i) {
@@ -294,7 +299,7 @@ FocusScope {
                     id: categoryLabel
                     anchors.left: (root.primary || root.secondaryPrimary) ? primaryRoomBadge.right : liveStatusBadge.right
                     anchors.leftMargin: 8
-                    anchors.right: viewerLabel.left
+                    anchors.right: streamStatsBadge.visible ? streamStatsBadge.left : viewerLabel.left
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     visible: !root.compact && !root.dense
@@ -302,6 +307,32 @@ FocusScope {
                     elide: Text.ElideRight
                     font.pixelSize: 12
                     text: root.displayCategory
+                }
+                Rectangle {
+                    id: streamStatsBadge
+                    objectName: "roomStreamStatsBadge"
+                    anchors.right: viewerLabel.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !root.compact && !root.dense && root.streamStatsLabel.length > 0
+                    width: visible ? streamStatsText.implicitWidth + 12 : 0
+                    height: 21
+                    radius: Theme.radiusSmall
+                    color: root.isHighFpsStream
+                           ? Qt.rgba(Theme.online.r, Theme.online.g, Theme.online.b, 0.14)
+                           : Theme.controlSurface
+                    border.color: root.isHighFpsStream
+                                  ? Qt.rgba(Theme.online.r, Theme.online.g, Theme.online.b, 0.45)
+                                  : Theme.borderStrong
+                    Text {
+                        id: streamStatsText
+                        objectName: "roomStreamStatsText"
+                        anchors.centerIn: parent
+                        color: root.isHighFpsStream ? Theme.online : Theme.mutedText
+                        font.pixelSize: 10
+                        font.bold: root.isHighFpsStream
+                        text: root.streamStatsLabel
+                    }
                 }
                 Text {
                     id: denseAnchorLabel
@@ -401,7 +432,18 @@ FocusScope {
                 anchors.fill: parent
                 anchors.margins: 8
                 spacing: 3
-                Text { width: parent.width; height: 30; verticalAlignment: Text.AlignVCenter; color: root.mutedTextColor; font.pixelSize: 12; elide: Text.ElideRight; text: root.playbackState === "error" ? "播放状态异常" : "播放状态正常" }
+                Text { width: parent.width; height: 26; verticalAlignment: Text.AlignVCenter; color: root.mutedTextColor; font.pixelSize: 12; elide: Text.ElideRight; text: root.playbackState === "error" ? "播放状态异常" : "播放状态正常" }
+                Text {
+                    objectName: "roomMenuStreamStatsLabel"
+                    visible: root.detailedStreamStatsLabel.length > 0
+                    width: parent.width
+                    height: visible ? 22 : 0
+                    verticalAlignment: Text.AlignVCenter
+                    color: root.isHighFpsStream ? Theme.online : root.mutedTextColor
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    text: root.detailedStreamStatsLabel
+                }
                 ToolButton {
                     objectName: "toggleMaximizeRoomAction"
                     width: parent.width; height: 32

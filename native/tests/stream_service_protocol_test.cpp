@@ -9,6 +9,7 @@ private slots:
     void encodesPingRequest();
     void encodesResolveRequest();
     void encodesResolveRequestWithQualityRate();
+    void encodesResolveRequestWithOptionalCookies();
     void encodesSearchCancelAndShutdownRequests();
     void encodesStatusRequestAndResponse();
     void decodesControlResponsesAndSearchResults();
@@ -94,6 +95,24 @@ void StreamServiceProtocolTest::encodesResolveRequestWithQualityRate()
     QVERIFY(decoded.has_value());
     QCOMPARE(decoded->quality, StreamQuality::Auto);
     QCOMPARE(decoded->qualityRate, 8);
+}
+
+void StreamServiceProtocolTest::encodesResolveRequestWithOptionalCookies()
+{
+    ServiceRequest request;
+    request.requestId = 7;
+    request.operation = ServiceOperation::Resolve;
+    request.roomId = QStringLiteral("63136");
+    request.quality = StreamQuality::Original;
+    request.cookieHeader = QStringLiteral("acf_uid=1001; acf_auth=sample_value");
+
+    const auto decoded = decodeRequest(encodeRequest(request));
+    QVERIFY(decoded.has_value());
+    QCOMPARE(decoded->cookieHeader, request.cookieHeader);
+
+    const auto invalidNewline = decodeRequest(QByteArray(
+        R"({"requestId":7,"op":"resolve","roomId":"63136","quality":"original","cookies":"a=1\r\nb=2"})"));
+    QVERIFY(!invalidNewline.has_value());
 }
 
 void StreamServiceProtocolTest::encodesStatusRequestAndResponse()
